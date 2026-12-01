@@ -25,4 +25,14 @@ curl -fsS http://localhost:18627/health
 6. 08:50 局部打捞申报若超 160 g 或借另一格填写被拒。
 7. 09:00 提交 120 g 与清理后回执，主管签叶子清理完成，留两种处理证据供核看。
 
+## 参考样本分组与候选模型验收
+
+同一实物来源（同一处采集）的光谱若同时进训练与验收，识别率会虚高。参考样本带 `source_group`（实物来源组，`POST /spectral-history` 可带 `source_group`/`source`/`group` 等字段，缺省以样本编号自成一组）；验收拆分以整组为单位，同组绝不跨训练与验收两边，报告 `split.train_groups` 与 `split.validation_groups` 可核对。
+
+- 验收：`POST /candidate-models`（别名 `/model-candidates`、`/model-acceptances`、`/acceptances`、`/candidates`、`/acceptance-runs`）由主管或巡检员提交，自动做分组拆分、用训练组拟合同一套 RBF SVM、在验收组上逐样本判分，返回验收报告。报告必带两类识别率 `leaf_recall` 与 `shadow_recall`（亦给 `recall_leaf`/`leaf_hit_rate`/`leaf_recognition_rate` 等等价字段）、`passed` 与启用状态 `enabled`，以及 `per_sample` 逐样命中。也可用 `validation_groups`（或 `acceptance_groups`/`holdout_groups`/`test_groups`）显式指定验收组。
+- 启用：`POST /candidate-models/{code}/enable`（别名 `/candidates/{code}/enable`、`/activate`、`/promote`、`/acceptances/{code}/enable`、`/acceptance-runs/{id}/enable`，仅主管）。漂叶与阴影识别率**各到 0.90** 才置 `enabled=true` 并写 `model_ledger`；任一不足返回 409 并附两类百分比，候选保持未启用。
+- 更正与失效重算：`PATCH/PUT /spectral-history/{code}`（亦接受 `POST /spectral-history/{code}`、`/spectral-history/{code}/correction`、`/spectral-corrections`、`PATCH /spectral-examples/{code}`，仅主管）更正样本特征、标签或来源组。更正入账后，所有**尚未启用**候选的当前验收结果置 `invalid`（`GET /acceptance-runs/{id}` 可查），并按更正后的样本立即重算新的 `current` 验收；已启用候选不受影响，其训练行在 `candidate_reference_examples` 中冻结。
+- 入账顺序：更正与启用可在 `POST /model-ledger`（别名 `/model-governance/submit`、`/governance/submit`、`/candidate-models/submit`）一次提交，体为 `{"operations":[...]}` 或 `{"correction":{...},"enable":{...}}`；每笔写入只增账本 `model_ledger.seq`，并以咨询锁串行化，**同时提交时严格按入账序号顺序执行**。`GET /model-ledger`（主管）查看账本。
+- 值班判分路由：候选启用前，`POST /alerts/{code}/diagnosis` 的 worker 仍用全部参考样本的原模型（`spectral_diagnoses.model_source='original'`、`training_rows=72`）；启用后新判分改用已启用候选的冻结训练集（`model_source='candidate'`，带 `candidate_code` 与 `acceptance_id`）。
+
 特征为偏振差比、近红外与红光差比、纹理及双偏振总亮度。标准化后使用 RBF SVM，每类至少 12 个审核样本，固定概率拟合随机状态。置信低于 0.79 或眩光不低于 0.80 强制无水证据，物理核确认可覆盖模型候选，清理记录后不能回写干预前无水画面。光谱标签和结论在 `signatures.py`、`closures.py` 与迁移约束定义。
